@@ -21,6 +21,7 @@ export interface MotionData {
 export interface VitalReading {
   id?: string;
   device_id: string;
+  patient_id?: string;
   timestamp: number;
   heart_rate: number | null;
   spo2: number | null;
@@ -32,7 +33,7 @@ export interface VitalReading {
   sensors_status?: Record<string, string>;
   /** Extra future sensor fields are preserved untouched */
   extra_sensors?: Record<string, number | string | null>;
-  data_source?: 'esp32' | 'firebase' | 'test_simulation';
+  data_source?: 'real_sensor' | 'esp32' | 'firebase' | 'test_simulation';
 }
 
 export interface PatientProfile {

@@ -2,13 +2,14 @@ import { useState, type FormEvent } from 'react';
 import { Lock, ShieldCheck, Database } from 'lucide-react';
 import { loginLocalAdmin, setupLocalAdmin } from '../services/apiClient';
 import { loginWithFirebaseEmail } from '../services/firebaseService';
+import { loginWithGoogle } from '../firebase';
 
 interface AuthGateProps {
   firebaseConfigured: boolean;
   backendAvailable: boolean;
   localAuthMode: 'env_passcode' | 'claimed' | 'needs_setup';
   onLocalAuthenticated: (token: string) => void;
-  onFirebaseAuthenticated: (email: string) => void;
+  onFirebaseAuthenticated: (email: string, uid?: string) => void;
   onOpenSettingsWithoutLogin?: () => void;
 }
 
@@ -25,9 +26,20 @@ export function AuthGate({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [modeTab, setModeTab] = useState<'firebase' | 'local'>(
-    firebaseConfigured || !backendAvailable ? 'firebase' : 'local'
-  );
+  const [modeTab, setModeTab] = useState<'firebase' | 'local'>('firebase');
+
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const user = await loginWithGoogle();
+      onFirebaseAuthenticated(user.email || 'admin', user.uid);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تسجيل الدخول بحساب Google.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -106,54 +118,64 @@ export function AuthGate({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {modeTab === 'firebase' ? (
-            firebaseConfigured ? (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">البريد الإلكتروني الإداري</label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="admin@hospital.com"
-                    dir="ltr"
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/25 focus:border-[#0F4C81]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">كلمة المرور</label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    dir="ltr"
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/25 focus:border-[#0F4C81]"
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 leading-relaxed space-y-3">
+            <div className="space-y-3">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900 leading-relaxed space-y-1">
                 <div className="flex items-center gap-2 font-semibold">
                   <Database className="w-4 h-4 shrink-0" />
-                  <span>لم يتم إدخال إعدادات Firebase بعد</span>
+                  <span>Firebase مهيّأ ومرتبط بالمشروع تلقائياً</span>
                 </div>
-                <p>
-                  {backendAvailable
-                    ? 'سجّل الدخول عبر «دخول المسؤول المحلي» أولاً، ثم افتح صفحة إعدادات Firebase لإدخال بيانات مشروعك الحقيقي وتفعيل Firebase Authentication.'
-                    : 'أنت تشغّل الموقع على استضافة ثابتة (مثل GitHub Pages) بدون خادم خلفي. اضغط أدناه لفتح صفحة إعدادات Firebase وإدخال بيانات مشروعك مباشرة.'}
-                </p>
-                {!backendAvailable && onOpenSettingsWithoutLogin && (
-                  <button
-                    type="button"
-                    onClick={onOpenSettingsWithoutLogin}
-                    className="w-full py-2 px-3 rounded-lg bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-medium text-xs transition-colors cursor-pointer"
-                  >
-                    فتح إعدادات Firebase الآن
-                  </button>
-                )}
+                <p>اضغط أدناه لتسجيل الدخول بحساب Google الإداري وحفظ بياناتك في السحابة فوراً.</p>
               </div>
-            )
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleGoogleSignIn}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium text-white bg-[#0F4C81] hover:bg-[#0B3A63] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {loading ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}
+              </button>
+
+              {firebaseConfigured && (
+                <>
+                  <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 text-center">
+                    أو باستخدام البريد وكلمة المرور (إن فعّلت Realtime Database يدوياً)
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">البريد الإلكتروني الإداري</label>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="admin@hospital.com"
+                      dir="ltr"
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/25 focus:border-[#0F4C81]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">كلمة المرور</label>
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      dir="ltr"
+                      className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/25 focus:border-[#0F4C81]"
+                    />
+                  </div>
+                </>
+              )}
+
+              {!firebaseConfigured && !backendAvailable && onOpenSettingsWithoutLogin && (
+                <button
+                  type="button"
+                  onClick={onOpenSettingsWithoutLogin}
+                  className="w-full py-2 px-3 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium text-xs transition-colors cursor-pointer"
+                >
+                  فتح إعدادات Realtime Database الاختيارية
+                </button>
+              )}
+            </div>
           ) : (
             <>
               <div className="text-xs text-slate-600 leading-relaxed">

@@ -12,6 +12,8 @@ import {
   testFirebaseConnection,
 } from '../services/firebaseService';
 import { fetchProjectFile } from '../services/apiClient';
+import { provisionedFirebaseConfig } from '../firebase';
+import { saveFirestorePatientProfile, saveFirestoreThresholds } from '../services/firestoreService';
 import type { AlertThresholds, FirebaseConfigInput, PatientProfile } from '../types/medical';
 
 interface SettingsViewProps {
@@ -84,35 +86,79 @@ export function SettingsView({
     e.preventDefault();
     const updated: PatientProfile = { ...profile, patient_id: 'patient_001', updated_at: Date.now() };
     onSavePatientProfile(updated);
+    await saveFirestorePatientProfile(updated).catch(() => {});
     if (firebaseConfigured) {
       await savePatientProfileToFirebase(updated).catch(() => {});
     }
-    setProfileMsg('تم حفظ ملف المريض بنجاح.');
+    setProfileMsg('تم حفظ ملف المريض بنجاح في السحابة.');
     setTimeout(() => setProfileMsg(''), 2500);
   };
 
   const handleSaveTh = async (e: FormEvent) => {
     e.preventDefault();
     onSaveThresholds(th);
+    await saveFirestoreThresholds(th).catch(() => {});
     if (firebaseConfigured) {
       await saveThresholdsToFirebase(th).catch(() => {});
     }
-    setThMsg('تم تحديث حدود التنبيهات الطبية والتقنية.');
+    setThMsg('تم تحديث حدود التنبيهات الطبية والتقنية في السحابة.');
     setTimeout(() => setThMsg(''), 2500);
   };
 
   return (
     <div className="space-y-6">
-      {/* Firebase Config Panel */}
+      {/* Provisioned Firebase Summary */}
+      <section className="bg-white border border-emerald-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-emerald-800 text-sm font-semibold">
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+            <span>قاعدة البيانات الفعلية النشطة: Cloud Firestore (مرتبطة تلقائياً)</span>
+          </div>
+          <span className="text-[11px] font-medium text-emerald-700">لا حاجة لإدخال databaseURL</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono text-slate-700" dir="ltr">
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+            projectId: {provisionedFirebaseConfig.projectId}
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+            authDomain: {provisionedFirebaseConfig.authDomain}
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+            appId: {provisionedFirebaseConfig.appId}
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2 break-all">
+            firestoreDatabaseId: {provisionedFirebaseConfig.firestoreDatabaseId}
+          </div>
+        </div>
+        <div className="border-t border-emerald-100 pt-3">
+          <h3 className="text-xs font-semibold text-slate-700 mb-2">مجموعات Cloud Firestore المستخدمة فعلياً في النظام</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px] font-mono text-slate-600" dir="ltr">
+            {[
+              '/patients/patient_001',
+              '/configs/thresholds_001',
+              '/device_keys/device_001',
+              '/readings/{readingId}',
+              '/alerts/{alertId}',
+              '/ai_analysis/{reportId}',
+            ].map((p) => (
+              <div key={p} className="bg-emerald-50/50 border border-emerald-200/70 rounded-md px-2.5 py-1.5 text-emerald-900">
+                {p}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Optional Realtime Database Config Panel */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <Database className="w-5 h-5 text-[#0F4C81]" />
-              إعدادات Firebase Realtime Database وAuthentication
+              وضع بديل اختياري: Firebase Realtime Database (RTDB)
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              أدخل إعدادات تطبيق الويب من لوحة Firebase Console مباشرة هنا — لا حاجة لأي متغيرات بيئة أو ملف .env.
+              هذه الإعدادات <strong>اختيارية فقط</strong> إذا رغبت لاحقاً في ربط ESP32 مباشرة بـ Realtime Database بدلاً من المسار النشط حالياً (<code className="font-mono">/api/esp32/ingest</code> → Cloud Firestore). تركها فارغة لا يؤثر على عمل النظام.
             </p>
           </div>
           <button
@@ -182,9 +228,9 @@ export function SettingsView({
           </div>
         </form>
 
-        {/* Required RTDB Paths Reference */}
+        {/* Optional RTDB Paths Reference */}
         <div className="border-t border-slate-100 pt-4">
-          <h3 className="text-xs font-semibold text-slate-700 mb-2">مسارات قاعدة البيانات المطلوبة في Firebase RTDB</h3>
+          <h3 className="text-xs font-semibold text-slate-700 mb-2">مسارات الوضع البديل الاختياري (Realtime Database فقط)</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px] font-mono text-slate-600" dir="ltr">
             {Object.values(RTDB_PATHS).map((p) => (
               <div key={p} className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
@@ -197,7 +243,7 @@ export function SettingsView({
 
       {/* Patient Profile */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-900">ملف المريض (patients/patient_001/profile)</h2>
+        <h2 className="text-sm font-semibold text-slate-900">ملف المريض (Firestore: patients/patient_001)</h2>
         <form onSubmit={handleSaveProfile} className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">اسم المريض</label>

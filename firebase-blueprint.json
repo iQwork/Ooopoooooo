@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "PatientProfile": {
+      "title": "PatientProfile",
+      "description": "Single-patient demographic and contact record for patient_001.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patient_id": { "type": "string", "enum": ["patient_001"] },
+        "full_name": { "type": "string", "maxLength": 120 },
+        "age": { "type": "number" },
+        "gender": { "type": "string", "enum": ["male", "female", "unspecified"] },
+        "medical_notes": { "type": "string", "maxLength": 1000 },
+        "emergency_contact": { "type": "string", "maxLength": 40 },
+        "updated_at": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "patient_id", "full_name", "gender", "medical_notes", "emergency_contact", "updated_at"]
+    },
+    "AlertThresholds": {
+      "title": "AlertThresholds",
+      "description": "Medical and technical alert threshold configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrLowWarning": { "type": "number" },
+        "hrLowCritical": { "type": "number" },
+        "hrHighWarning": { "type": "number" },
+        "hrHighCritical": { "type": "number" },
+        "spo2Warning": { "type": "number" },
+        "spo2HighRisk": { "type": "number" },
+        "spo2Critical": { "type": "number" },
+        "sysWarning": { "type": "number" },
+        "sysHighRisk": { "type": "number" },
+        "sysCritical": { "type": "number" },
+        "diaWarning": { "type": "number" },
+        "diaHighRisk": { "type": "number" },
+        "staleSeconds": { "type": "number" },
+        "offlineSeconds": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "hrLowWarning", "hrLowCritical", "hrHighWarning", "hrHighCritical", "spo2Warning", "spo2Critical"]
+    },
+    "VitalReading": {
+      "title": "VitalReading",
+      "description": "Immutable raw vital-sign reading from device_001 for patient_001.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patient_id": { "type": "string", "enum": ["patient_001"] },
+        "device_id": { "type": "string", "enum": ["device_001"] },
+        "timestamp": { "type": "number" },
+        "heart_rate": { "type": "number" },
+        "spo2": { "type": "number" },
+        "systolic": { "type": "number" },
+        "diastolic": { "type": "number" },
+        "ecg": { "type": "array" },
+        "battery": { "type": "number" },
+        "data_source": { "type": "string", "enum": ["real_sensor", "esp32", "firebase", "test_simulation"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "patient_id", "device_id", "timestamp", "ecg", "data_source"]
+    },
+    "MedicalAlert": {
+      "title": "MedicalAlert",
+      "description": "Medical or technical alert record generated for patient_001.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["medical", "technical"] },
+        "severity": { "type": "string", "enum": ["NORMAL", "WARNING", "HIGH RISK", "CRITICAL"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "metric": { "type": "string", "maxLength": 60 },
+        "value": { "type": "string", "maxLength": 60 },
+        "timestamp": { "type": "number" },
+        "acknowledged": { "type": "boolean" }
+      },
+      "required": ["ownerId", "category", "severity", "title", "detail", "metric", "value", "timestamp", "acknowledged"]
+    },
+    "AIAnalysisReport": {
+      "title": "AIAnalysisReport",
+      "description": "Saved non-diagnostic Arabic AI analysis report snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 80 },
+        "timestamp": { "type": "number" },
+        "timeframeLabel": { "type": "string", "maxLength": 80 },
+        "isTestSimulation": { "type": "boolean" },
+        "modelUsed": { "type": "string", "maxLength": 60 },
+        "disclaimer": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["ownerId", "id", "timestamp", "timeframeLabel", "isTestSimulation", "modelUsed", "disclaimer"]
+    },
+    "DeviceKeyMeta": {
+      "title": "DeviceKeyMeta",
+      "description": "SHA-256 hash metadata for the device_001 ingest authentication key (plaintext key is never stored).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "device_id": { "type": "string", "enum": ["device_001"] },
+        "keyHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "keyHint": { "type": "string", "maxLength": 16 },
+        "updated_at": { "type": "number" }
+      },
+      "required": ["ownerId", "device_id", "keyHash", "keyHint", "updated_at"]
+    }
+  },
+  "firestore": {
+    "/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/PatientProfile" },
+      "description": "Patient profile document restricted to the verified admin/owner."
+    },
+    "/configs/{configId}": {
+      "schema": { "$ref": "#/entities/AlertThresholds" },
+      "description": "Medical and technical alert threshold configuration."
+    },
+    "/readings/{readingId}": {
+      "schema": { "$ref": "#/entities/VitalReading" },
+      "description": "Immutable time-series readings for patient_001 from device_001."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/MedicalAlert" },
+      "description": "Medical and technical alerts with acknowledge support."
+    },
+    "/ai_analysis/{reportId}": {
+      "schema": { "$ref": "#/entities/AIAnalysisReport" },
+      "description": "History of generated Arabic AI analysis reports."
+    },
+    "/device_keys/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceKeyMeta" },
+      "description": "Admin-only SHA-256 hash metadata for ESP32 device ingest key."
+    }
+  }
+}

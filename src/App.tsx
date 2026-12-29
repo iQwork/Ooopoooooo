@@ -16,8 +16,10 @@ import {
 } from './services/clinicalRules';
 import {
   fetchAuthStatus,
+  fetchDeviceKeyStatus,
   fetchLiveServerReadings,
   logoutLocalAdmin,
+  syncEsp32DeviceKeyHash,
 } from './services/apiClient';
 import { loadFirebaseConfig } from './config/firebaseConfig';
 import {
@@ -32,6 +34,21 @@ import {
   subscribePatientProfile,
   subscribeReadingsHistory,
 } from './services/firebaseService';
+import {
+  auth,
+  logoutProvisionedAuth,
+  subscribeProvisionedAuth,
+} from './firebase';
+import {
+  acknowledgeFirestoreAlert,
+  loadFirestoreDeviceKeyMeta,
+  loadFirestoreThresholds,
+  saveFirestoreReading,
+  subscribeFirestoreAIHistory,
+  subscribeFirestoreAlerts,
+  subscribeFirestorePatientProfile,
+  subscribeFirestoreReadings,
+} from './services/firestoreService';
 import { createDiagnosticTestPacket } from './services/testWaveformGenerator';
 import type {
   ActiveRoute,
@@ -62,7 +79,10 @@ export default function App() {
   const [localAuthMode, setLocalAuthMode] = useState<'env_passcode' | 'claimed' | 'needs_setup'>('needs_setup');
   const [sessionToken, setSessionToken] = useState<string | null>(null); // In-memory only
   const [firebaseUserEmail, setFirebaseUserEmail] = useState<string | null>(null);
+  const [provisionedUser, setProvisionedUser] = useState<{ email: string; uid: string } | null>(null);
+  const [firebaseIdToken, setFirebaseIdToken] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const syncedReadingIdsRef = useRef<Set<string>>(new Set());
   const [backendAvailable, setBackendAvailable] = useState(true);
   const [staticSetupMode, setStaticSetupMode] = useState(false);
 
@@ -84,7 +104,12 @@ export default function App() {
   const [aiHistory, setAiHistory] = useState<AIAnalysisReport[]>([]);
   const [nowTick, setNowTick] = useState(Date.now());
 
-  const isAuthenticated = Boolean(sessionToken || firebaseUserEmail || (!backendAvailable && !fbMeta.configured && staticSetupMode));
+  const isAuthenticated = Boolean(
+    sessionToken ||
+    provisionedUser ||
+    firebaseUserEmail ||
+    (!backendAvailable && !fbMeta.configured && staticSetupMode)
+  );
 
   // 1. Check backend auth status & Firebase auth state on boot
   useEffect(() => {
@@ -107,6 +132,21 @@ export default function App() {
       active = false;
     };
   }, [sessionToken]);
+
+  useEffect(() => {
+    const unsub = subscribeProvisionedAuth((user) => {
+      if (user) {
+        setProvisionedUser({ email: user.email || 'admin', uid: user.uid });
+        user.getIdToken()
+          .then((tok) => setFirebaseIdToken(tok))
+          .catch(() => setFirebaseIdToken(null));
+      } else {
+        setProvisionedUser(null);
+        setFirebaseIdToken(null);
+      }
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     if (!fbMeta.configured) {
@@ -149,27 +189,115 @@ export default function App() {
     };
   }, [fbMeta.configured, firebaseUserEmail, firebaseVersion]);
 
-  // 4. Poll Express server relay when local session is active (for ESP32 -> /api/esp32/ingest)
+  // 3b. Subscribe to auto-provisioned Cloud Firestore when signed in via Google
   useEffect(() => {
-    if (!sessionToken || (fbMeta.configured && firebaseUserEmail)) return;
+    if (!provisionedUser?.uid) return;
+    const uid = provisionedUser.uid;
+    const unsubs = [
+      subscribeFirestorePatientProfile(uid, (p) => {
+        if (p) setPatientProfile(p);
+      }),
+      subscribeFirestoreReadings(uid, (list) => {
+        for (const item of list) {
+          if (item.id) syncedReadingIdsRef.current.add(item.id);
+        }
+        if (list.length > 0) {
+          setRealHistory((prev) => {
+            const byId = new Map<string, VitalReading>();
+            for (const r of prev) byId.set(r.id || `ts_${r.timestamp}`, r);
+            for (const r of list) byId.set(r.id || `ts_${r.timestamp}`, r);
+            return Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp).slice(-120);
+          });
+          setRealLatest((prev) => {
+            const latestFs = list[list.length - 1];
+            if (!prev || latestFs.timestamp >= prev.timestamp) return latestFs;
+            return prev;
+          });
+        }
+      }),
+      subscribeFirestoreAlerts(uid, (list) => setFirebaseAlerts(list)),
+      subscribeFirestoreAIHistory(uid, (list) => setAiHistory(list)),
+    ];
+    loadFirestoreThresholds()
+      .then((t) => {
+        if (t) setThresholds({ ...DEFAULT_THRESHOLDS, ...t });
+      })
+      .catch(() => {});
+
+    // Automatically re-sync saved device_001 key SHA-256 hash into server memory if server restarted
+    if (backendAvailable) {
+      auth.currentUser
+        ?.getIdToken()
+        .then(async (tok) => {
+          setFirebaseIdToken(tok);
+          const status = await fetchDeviceKeyStatus(tok);
+          if (!status.configured) {
+            const meta = await loadFirestoreDeviceKeyMeta();
+            if (meta) {
+              await syncEsp32DeviceKeyHash(tok, {
+                keyHash: meta.keyHash,
+                keyHint: meta.keyHint,
+                updatedAt: meta.updated_at,
+              });
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [provisionedUser?.uid, backendAvailable]);
+
+  // 4. Poll Express server relay whenever local OR Google admin session is active (for ESP32 -> /api/esp32/ingest)
+  useEffect(() => {
+    if (!backendAvailable) return;
+    if (!sessionToken && !provisionedUser?.uid) return;
     let cancelled = false;
     const pull = async () => {
       try {
-        const data = await fetchLiveServerReadings(sessionToken);
+        const tok = sessionToken || (await auth.currentUser?.getIdToken()) || null;
+        if (!tok || cancelled) return;
+        if (!sessionToken) setFirebaseIdToken(tok);
+
+        const data = await fetchLiveServerReadings(tok);
         if (cancelled) return;
-        if (data.latest) setRealLatest(data.latest);
-        if (data.history.length > 0) setRealHistory(data.history);
+        if (data.latest) {
+          setRealLatest((prev) => (!prev || data.latest!.timestamp >= prev.timestamp ? data.latest! : prev));
+        }
+        if (data.history.length > 0) {
+          setRealHistory((prev) => {
+            const byId = new Map<string, VitalReading>();
+            for (const r of prev) byId.set(r.id || `ts_${r.timestamp}`, r);
+            for (const r of data.history) byId.set(r.id || `ts_${r.timestamp}`, r);
+            return Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp).slice(-120);
+          });
+
+          // Persist newly ingested ESP32/simulator readings to Cloud Firestore once each
+          if (provisionedUser?.uid) {
+            for (const item of data.history.slice(-10)) {
+              const key = item.id || `rd_${item.timestamp}`;
+              if (!syncedReadingIdsRef.current.has(key)) {
+                syncedReadingIdsRef.current.add(key);
+                void saveFirestoreReading(item).catch(() => {
+                  syncedReadingIdsRef.current.delete(key);
+                });
+              }
+            }
+          }
+        }
       } catch {
         // Ignore transient poll errors
       }
     };
     void pull();
-    const timer = setInterval(pull, 3000);
+    const timer = setInterval(pull, 2500);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [sessionToken, fbMeta.configured, firebaseUserEmail]);
+  }, [sessionToken, provisionedUser?.uid, backendAvailable]);
 
   // 5. Optional diagnostic simulation loop (strictly OFF by default)
   useEffect(() => {
@@ -209,7 +337,10 @@ export default function App() {
 
   const handleAcknowledgeAlert = async (id: string) => {
     setAckedLocalIds((prev) => ({ ...prev, [id]: true }));
-    if (fbMeta.configured && firebaseUserEmail && !id.startsWith('tech_') && !id.startsWith('med_')) {
+    if (id.startsWith('tech_') || id.startsWith('med_')) return;
+    if (provisionedUser) {
+      await acknowledgeFirestoreAlert(id).catch(() => {});
+    } else if (fbMeta.configured && firebaseUserEmail) {
       await acknowledgeAlertInFirebase(id).catch(() => {});
     }
   };
@@ -219,6 +350,10 @@ export default function App() {
     if (sessionToken) {
       await logoutLocalAdmin(sessionToken);
       setSessionToken(null);
+    }
+    if (provisionedUser) {
+      await logoutProvisionedAuth().catch(() => {});
+      setProvisionedUser(null);
     }
     if (firebaseUserEmail) {
       await logoutFirebase().catch(() => {});
@@ -240,6 +375,15 @@ export default function App() {
   const handleServerTestPacket = (packet: VitalReading) => {
     setRealLatest(packet);
     setRealHistory((prev) => [...prev.slice(-119), packet]);
+    if (provisionedUser?.uid) {
+      const key = packet.id || `rd_${packet.timestamp}`;
+      if (!syncedReadingIdsRef.current.has(key)) {
+        syncedReadingIdsRef.current.add(key);
+        void saveFirestoreReading(packet).catch(() => {
+          syncedReadingIdsRef.current.delete(key);
+        });
+      }
+    }
   };
 
   if (authChecking) {
@@ -257,7 +401,13 @@ export default function App() {
         backendAvailable={backendAvailable}
         localAuthMode={localAuthMode}
         onLocalAuthenticated={(token) => setSessionToken(token)}
-        onFirebaseAuthenticated={(email) => setFirebaseUserEmail(email)}
+        onFirebaseAuthenticated={(email, uid) => {
+          if (uid) {
+            setProvisionedUser({ email, uid });
+          } else {
+            setFirebaseUserEmail(email);
+          }
+        }}
         onOpenSettingsWithoutLogin={() => {
           setStaticSetupMode(true);
           setRoute('settings');
@@ -266,23 +416,27 @@ export default function App() {
     );
   }
 
+  const dbConnected = Boolean(provisionedUser || fbMeta.configured);
+  const adminApiToken = sessionToken || firebaseIdToken;
+
   return (
     <Layout
       activeRoute={route}
       onNavigate={setRoute}
       unacknowledgedAlertsCount={unacknowledgedCount}
       deviceFreshness={deviceFreshness}
-      firebaseConfigured={fbMeta.configured}
+      firebaseConfigured={dbConnected}
       simulationActive={simulationActive}
+      activeDataSource={activeLatest?.data_source ?? null}
       onLogout={handleLogout}
-      adminLabel={firebaseUserEmail || 'المسؤول المحلي'}
+      adminLabel={provisionedUser?.email || firebaseUserEmail || 'المسؤول المحلي'}
     >
       {route === 'dashboard' && (
         <DashboardView
           latest={activeLatest}
           history={activeHistory}
           deviceFreshness={deviceFreshness}
-          firebaseConfigured={fbMeta.configured}
+          firebaseConfigured={dbConnected}
           patientProfile={patientProfile}
           alerts={combinedAlerts}
           simulationActive={simulationActive}
@@ -295,7 +449,7 @@ export default function App() {
         <AIAnalysisView
           readings={activeHistory}
           thresholds={thresholds}
-          sessionToken={sessionToken}
+          sessionToken={adminApiToken}
           firebaseConfigured={fbMeta.configured}
           simulationActive={simulationActive}
           aiHistory={aiHistory}
@@ -332,7 +486,7 @@ export default function App() {
 
       {route === 'hardware' && (
         <HardwareGuideView
-          sessionToken={sessionToken}
+          sessionToken={adminApiToken}
           onPacketSent={handleServerTestPacket}
         />
       )}
@@ -345,7 +499,7 @@ export default function App() {
           onSaveThresholds={setThresholds}
           firebaseConfigured={fbMeta.configured}
           onFirebaseConfigChanged={() => setFirebaseVersion((v) => v + 1)}
-          sessionToken={sessionToken}
+          sessionToken={adminApiToken}
         />
       )}
     </Layout>

@@ -28,6 +28,39 @@ const CONNECTION_LABELS: Record<DashboardViewProps['deviceFreshness'], { label: 
   awaiting: { label: 'بانتظار الاتصال', sub: 'لم تصل قراءات حقيقية من device_001 بعد', color: 'text-slate-700' },
 };
 
+function getDataSourceMeta(source: VitalReading['data_source'] | undefined | null): {
+  code: string;
+  label: string;
+  colorClass: string;
+} {
+  if (source === 'test_simulation') {
+    return {
+      code: 'test_simulation',
+      label: 'محاكاة / فحص تقني (غير حقيقي)',
+      colorClass: 'text-amber-800',
+    };
+  }
+  if (source === 'firebase') {
+    return {
+      code: 'firebase',
+      label: 'سجل محفوظ من Firestore',
+      colorClass: 'text-[#0F4C81]',
+    };
+  }
+  if (source === 'real_sensor' || source === 'esp32') {
+    return {
+      code: 'real_sensor',
+      label: 'مستشعر حقيقي (ESP32)',
+      colorClass: 'text-emerald-700',
+    };
+  }
+  return {
+    code: '—',
+    label: 'بانتظار مصدر بيانات',
+    colorClass: 'text-slate-500',
+  };
+}
+
 export function DashboardView({
   latest,
   history,
@@ -66,6 +99,15 @@ export function DashboardView({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span className={`font-semibold ${conn.color}`}>{conn.label}</span>
             <span className="text-slate-500 text-xs">{conn.sub}</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            {(() => {
+              const srcMeta = getDataSourceMeta(latest?.data_source);
+              return (
+                <span className={`text-xs font-medium ${srcMeta.colorClass}`}>
+                  المصدر: <code className="font-mono font-semibold" dir="ltr">{srcMeta.code}</code> ({srcMeta.label})
+                </span>
+              );
+            })()}
           </div>
         </div>
 
@@ -117,7 +159,7 @@ export function DashboardView({
               onClick={() => onNavigate('settings')}
               className="px-4 py-2 text-xs font-medium border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              إعداد Firebase Realtime Database
+              مراجعة إعدادات Cloud Firestore
             </button>
           </div>
         </section>
@@ -310,12 +352,15 @@ export function DashboardView({
                       <td className="px-4 py-2.5 font-mono tabular-nums text-xs text-slate-600">
                         {mag}
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">
-                        {row.data_source === 'test_simulation'
-                          ? 'فحص تقني'
-                          : row.data_source === 'firebase'
-                          ? 'Firebase'
-                          : 'ESP32'}
+                      <td className="px-4 py-2.5 text-xs whitespace-nowrap">
+                        {(() => {
+                          const srcMeta = getDataSourceMeta(row.data_source);
+                          return (
+                            <span className={`font-medium ${srcMeta.colorClass}`}>
+                              <code className="font-mono" dir="ltr">{srcMeta.code}</code>
+                            </span>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

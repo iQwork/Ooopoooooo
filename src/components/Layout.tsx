@@ -12,7 +12,7 @@ import {
   Menu,
   X,
 } from 'lucide-react';
-import type { ActiveRoute } from '../types/medical';
+import type { ActiveRoute, VitalReading } from '../types/medical';
 
 interface LayoutProps {
   activeRoute: ActiveRoute;
@@ -21,6 +21,7 @@ interface LayoutProps {
   deviceFreshness: 'online' | 'stale' | 'offline' | 'awaiting';
   firebaseConfigured: boolean;
   simulationActive: boolean;
+  activeDataSource?: VitalReading['data_source'] | null;
   onLogout: () => void;
   adminLabel: string;
   children: ReactNode;
@@ -62,6 +63,7 @@ export function Layout({
   deviceFreshness,
   firebaseConfigured,
   simulationActive,
+  activeDataSource,
   onLogout,
   adminLabel,
   children,
@@ -249,11 +251,11 @@ export function Layout({
           </button>
         </header>
 
-        {/* Honest Simulation Banner — only visible when user explicitly enables technical test mode */}
-        {simulationActive && (
+        {/* Honest Simulation Banner — visible for both local test mode and incoming test_simulation packets */}
+        {(simulationActive || activeDataSource === 'test_simulation') && (
           <div className="no-print bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium">
-              تنبيه: وضع الفحص التقني المحلي نشط حالياً — البيانات المعروضة الآن مولّدة لأغراض اختبار الواجهة فقط وليست قراءات مريض حقيقية.
+              تنبيه: مصدر البيانات المعروض حالياً هو <code className="font-mono font-semibold">test_simulation</code> — هذه بيانات محاكاة/فحص تقني وليست قياسات طبية حقيقية للمريض.
             </span>
           </div>
         )}

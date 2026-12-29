@@ -9,6 +9,7 @@
 export interface RawVitalReading {
   id?: string;
   device_id: string;
+  patient_id?: string;
   timestamp: number;
   heart_rate: number | null;
   spo2: number | null;
@@ -18,7 +19,7 @@ export interface RawVitalReading {
   motion: { x: number; y: number; z: number } | null;
   battery: number | null;
   sensors_status?: Record<string, string>;
-  data_source?: 'esp32' | 'firebase' | 'test_simulation';
+  data_source?: 'real_sensor' | 'esp32' | 'firebase' | 'test_simulation';
 }
 
 export type RiskLevel = 'NORMAL' | 'WARNING' | 'HIGH RISK' | 'CRITICAL';

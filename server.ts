@@ -8,8 +8,96 @@ import { computeStatisticalSummary, type RawVitalReading } from './server/analys
 const PORT = Number(process.env.PORT || 3000);
 const DEVICE_ID = 'device_001';
 const PATIENT_ID = 'patient_001';
+const ADMIN_EMAIL = 'yaser62as@gmail.com';
 const MAX_HISTORY_BUFFER = 300;
 const MAX_ALERTS_BUFFER = 150;
+
+let FIREBASE_PROJECT_ID = 'gen-lang-client-0044792264';
+let FIREBASE_DATABASE_ID = '';
+try {
+  const fbCfgRaw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+  const fbCfg = JSON.parse(fbCfgRaw) as { projectId?: string; firestoreDatabaseId?: string };
+  if (typeof fbCfg.projectId === 'string' && fbCfg.projectId.trim()) {
+    FIREBASE_PROJECT_ID = fbCfg.projectId.trim();
+  }
+  if (typeof fbCfg.firestoreDatabaseId === 'string' && fbCfg.firestoreDatabaseId.trim()) {
+    FIREBASE_DATABASE_ID = fbCfg.firestoreDatabaseId.trim();
+  }
+} catch {
+  // Keep defaults if config file is unavailable
+}
+
+// Cache Google public JWKs for Firebase ID token verification (no IAM needed)
+let cachedJwks: Record<string, crypto.JsonWebKey> = {};
+let jwksFetchedAt = 0;
+const JWKS_TTL_MS = 60 * 60 * 1000;
+
+async function getFirebaseJwks(forceRefresh = false): Promise<Record<string, crypto.JsonWebKey>> {
+  const now = Date.now();
+  if (!forceRefresh && Object.keys(cachedJwks).length > 0 && now - jwksFetchedAt < JWKS_TTL_MS) {
+    return cachedJwks;
+  }
+  const resp = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  if (!resp.ok) throw new Error('Failed to fetch Firebase public keys');
+  const data = (await resp.json()) as { keys?: Array<crypto.JsonWebKey & { kid?: string }> };
+  const map: Record<string, crypto.JsonWebKey> = {};
+  for (const key of data.keys || []) {
+    if (key.kid) map[key.kid] = key;
+  }
+  cachedJwks = map;
+  jwksFetchedAt = now;
+  return map;
+}
+
+function decodeBase64Url(input: string): Buffer {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(normalized + pad, 'base64');
+}
+
+async function verifyFirebaseAdminToken(token: string): Promise<{ uid: string; email: string } | null> {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const header = JSON.parse(decodeBase64Url(parts[0]).toString('utf8')) as { alg?: string; kid?: string };
+    if (header.alg !== 'RS256' || !header.kid) return null;
+
+    let jwks = await getFirebaseJwks(false);
+    let jwk = jwks[header.kid];
+    if (!jwk) {
+      jwks = await getFirebaseJwks(true);
+      jwk = jwks[header.kid];
+    }
+    if (!jwk) return null;
+
+    const pubKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+    const signature = decodeBase64Url(parts[2]);
+    if (!verifier.verify(pubKey, signature)) return null;
+
+    const payload = JSON.parse(decodeBase64Url(parts[1]).toString('utf8')) as {
+      aud?: string;
+      iss?: string;
+      exp?: number;
+      iat?: number;
+      sub?: string;
+      email?: string;
+      email_verified?: boolean;
+    };
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
+    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
+    if (!payload.sub || payload.email_verified !== true || payload.email !== ADMIN_EMAIL) return null;
+
+    return { uid: payload.sub, email: payload.email };
+  } catch {
+    return null;
+  }
+}
 
 // In-memory store for optional ESP32 direct-to-server relay mode (never alters raw values)
 const readingsHistory: RawVitalReading[] = [];
@@ -29,6 +117,8 @@ const serverAlerts: Array<{
 let claimedAdminHash: { salt: string; hash: string } | null = null;
 // Server-side SHA-256 hash of the in-app generated ESP32 device key (zero env vars required)
 let esp32DeviceKeyHash: string | null = null;
+let esp32DeviceKeyHint: string | null = null;
+let esp32DeviceKeyUpdatedAt: number | null = null;
 const activeSessions = new Map<string, { createdAt: number; role: 'admin' }>();
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -75,15 +165,23 @@ function isValidSession(req: Request): boolean {
   return true;
 }
 
+async function isAuthorizedAdmin(req: Request): Promise<boolean> {
+  if (isValidSession(req)) return true;
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  const fbUser = await verifyFirebaseAdminToken(token);
+  return fbUser !== null;
+}
+
 function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
-  // Allow Firebase-verified mode flag only when Firebase auth token is absent? No:
-  // If client sends X-Auth-Mode: firebase with an Authorization token it must verify via server OR
-  // use local session token issued by /api/auth/login or /api/auth/setup.
-  if (!isValidSession(req)) {
-    res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب المسؤول للوصول إلى هذه العملية.' });
-    return;
-  }
-  next();
+  void isAuthorizedAdmin(req).then((ok) => {
+    if (!ok) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب المسؤول (Google أو المحلي) للوصول إلى هذه العملية.' });
+      return;
+    }
+    next();
+  });
 }
 
 function validateNullableNumber(val: unknown, min: number, max: number): number | null | 'invalid' {
@@ -100,6 +198,9 @@ function validateEsp32Payload(body: unknown): { ok: true; reading: RawVitalReadi
   const obj = body as Record<string, unknown>;
   if (obj.device_id !== DEVICE_ID) {
     return { ok: false, error: `معرف الجهاز غير مطابق. المتوقع: ${DEVICE_ID}` };
+  }
+  if (obj.patient_id !== undefined && obj.patient_id !== null && obj.patient_id !== PATIENT_ID) {
+    return { ok: false, error: `معرف المريض غير مطابق. المتوقع: ${PATIENT_ID}` };
   }
 
   let ts = Date.now();
@@ -156,11 +257,19 @@ function validateEsp32Payload(body: unknown): { ok: true; reading: RawVitalReadi
     }
   }
 
+  const normalizedSource: RawVitalReading['data_source'] =
+    obj.data_source === 'test_simulation'
+      ? 'test_simulation'
+      : obj.data_source === 'firebase'
+      ? 'firebase'
+      : 'real_sensor';
+
   return {
     ok: true,
     reading: {
       id: `srv_${ts}_${crypto.randomBytes(3).toString('hex')}`,
       device_id: DEVICE_ID,
+      patient_id: PATIENT_ID,
       timestamp: ts,
       heart_rate,
       spo2,
@@ -170,7 +279,7 @@ function validateEsp32Payload(body: unknown): { ok: true; reading: RawVitalReadi
       motion,
       battery,
       sensors_status,
-      data_source: obj.data_source === 'test_simulation' ? 'test_simulation' : 'esp32',
+      data_source: normalizedSource,
     },
   };
 }
@@ -253,6 +362,8 @@ async function startServer(): Promise<void> {
       mode: claimedAdminHash ? 'claimed' : 'needs_setup',
       authenticated: isValidSession(req),
       aiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0),
+      firebaseProjectId: FIREBASE_PROJECT_ID,
+      firestoreDatabaseId: FIREBASE_DATABASE_ID,
     });
   });
 
@@ -298,47 +409,90 @@ async function startServer(): Promise<void> {
 
   // ==================== In-App ESP32 Device Key Management ====================
   app.get('/api/device-key/status', requireAdminAuth, (_req, res) => {
-    res.json({ configured: esp32DeviceKeyHash !== null });
+    res.json({
+      configured: esp32DeviceKeyHash !== null,
+      device_id: DEVICE_ID,
+      keyHint: esp32DeviceKeyHint,
+      updatedAt: esp32DeviceKeyUpdatedAt,
+    });
   });
 
   app.post('/api/device-key/generate', requireAdminAuth, (_req, res) => {
     const rawKey = `dev_${crypto.randomBytes(24).toString('hex')}`;
-    esp32DeviceKeyHash = sha256Hex(rawKey);
-    res.status(201).json({ deviceKey: rawKey });
+    const keyHash = sha256Hex(rawKey);
+    const keyHint = `...${rawKey.slice(-6)}`;
+    const updatedAt = Date.now();
+    esp32DeviceKeyHash = keyHash;
+    esp32DeviceKeyHint = keyHint;
+    esp32DeviceKeyUpdatedAt = updatedAt;
+    res.status(201).json({
+      deviceKey: rawKey,
+      device_id: DEVICE_ID,
+      keyHash,
+      keyHint,
+      updatedAt,
+    });
+  });
+
+  app.post('/api/device-key/sync', requireAdminAuth, (req, res) => {
+    const keyHash = typeof req.body?.keyHash === 'string' ? req.body.keyHash.trim().toLowerCase() : '';
+    const keyHint = typeof req.body?.keyHint === 'string' ? req.body.keyHint.trim().slice(0, 16) : '';
+    const updatedAt = typeof req.body?.updatedAt === 'number' && Number.isFinite(req.body.updatedAt) ? req.body.updatedAt : Date.now();
+    if (!/^[a-f0-9]{64}$/.test(keyHash)) {
+      res.status(400).json({ error: 'بصمة مفتاح الجهاز (SHA-256) غير صالحة.' });
+      return;
+    }
+    if (esp32DeviceKeyHash === null) {
+      esp32DeviceKeyHash = keyHash;
+      esp32DeviceKeyHint = keyHint || '...synced';
+      esp32DeviceKeyUpdatedAt = updatedAt;
+    }
+    res.json({
+      configured: true,
+      device_id: DEVICE_ID,
+      keyHint: esp32DeviceKeyHint,
+      updatedAt: esp32DeviceKeyUpdatedAt,
+    });
   });
 
   // ==================== ESP32 HTTPS Relay Ingest ====================
   app.post('/api/esp32/ingest', (req, res) => {
-    const providedKey = typeof req.headers['x-device-key'] === 'string' ? req.headers['x-device-key'].trim() : '';
-    if (providedKey && esp32DeviceKeyHash) {
-      if (!safeEqualString(sha256Hex(providedKey), esp32DeviceKeyHash)) {
-        res.status(401).json({ error: 'مفتاح الجهاز X-Device-Key غير صالح.' });
+    void (async () => {
+      const providedKey = typeof req.headers['x-device-key'] === 'string' ? req.headers['x-device-key'].trim() : '';
+      if (providedKey) {
+        if (!esp32DeviceKeyHash || !safeEqualString(sha256Hex(providedKey), esp32DeviceKeyHash)) {
+          res.status(401).json({ error: 'مفتاح الجهاز X-Device-Key غير صالح أو لم يُفعّل بعد من لوحة الإدارة.' });
+          return;
+        }
+      } else {
+        const adminOk = await isAuthorizedAdmin(req);
+        if (!adminOk) {
+          res.status(401).json({ error: 'يتطلب الإرسال مفتاح ربط مولّد من صفحة دليل ESP32 (X-Device-Key) أو جلسة مسؤول نشطة.' });
+          return;
+        }
+      }
+
+      const parsed = validateEsp32Payload(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
         return;
       }
-    } else if (!isValidSession(req)) {
-      res.status(401).json({ error: 'يتطلب الإرسال مفتاح ربط مولّد من صفحة دليل ESP32 أو جلسة مسؤول نشطة.' });
-      return;
-    }
 
-    const parsed = validateEsp32Payload(req.body);
-    if (!parsed.ok) {
-      res.status(400).json({ error: parsed.error });
-      return;
-    }
+      readingsHistory.push(parsed.reading);
+      if (readingsHistory.length > MAX_HISTORY_BUFFER) {
+        readingsHistory.splice(0, readingsHistory.length - MAX_HISTORY_BUFFER);
+      }
+      evaluateIncomingAlerts(parsed.reading);
 
-    readingsHistory.push(parsed.reading);
-    if (readingsHistory.length > MAX_HISTORY_BUFFER) {
-      readingsHistory.splice(0, readingsHistory.length - MAX_HISTORY_BUFFER);
-    }
-    evaluateIncomingAlerts(parsed.reading);
-
-    res.status(201).json({
-      ok: true,
-      patient_id: PATIENT_ID,
-      device_id: DEVICE_ID,
-      received_at: Date.now(),
-      id: parsed.reading.id,
-    });
+      res.status(201).json({
+        ok: true,
+        patient_id: PATIENT_ID,
+        device_id: DEVICE_ID,
+        data_source: parsed.reading.data_source,
+        received_at: Date.now(),
+        id: parsed.reading.id,
+      });
+    })();
   });
 
   app.get('/api/readings/live', requireAdminAuth, (_req, res) => {
@@ -357,6 +511,15 @@ async function startServer(): Promise<void> {
   const projectRoot = process.cwd();
   app.get('/api/files/esp32-sketch', requireAdminAuth, (_req, res) => {
     const target = path.resolve(projectRoot, 'esp32', 'esp32_medical_monitor.ino');
+    if (!target.startsWith(projectRoot + path.sep) || !fs.existsSync(target)) {
+      res.status(404).json({ error: 'الملف غير متوفر.' });
+      return;
+    }
+    res.type('text/plain; charset=utf-8').send(fs.readFileSync(target, 'utf8'));
+  });
+
+  app.get('/api/files/simulator-sketch', requireAdminAuth, (_req, res) => {
+    const target = path.resolve(projectRoot, 'esp32', 'simulator.ino');
     if (!target.startsWith(projectRoot + path.sep) || !fs.existsSync(target)) {
       res.status(404).json({ error: 'الملف غير متوفر.' });
       return;

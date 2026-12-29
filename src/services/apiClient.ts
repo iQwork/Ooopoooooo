@@ -73,7 +73,7 @@ export async function fetchLiveServerReadings(token: string): Promise<{
 export async function sendTestPacketToServer(
   token: string,
   payload: Record<string, unknown>
-): Promise<{ ok: boolean; id?: string; error?: string }> {
+): Promise<{ ok: boolean; id?: string; data_source?: VitalReading['data_source']; error?: string }> {
   const res = await fetch('/api/esp32/ingest', {
     method: 'POST',
     headers: {
@@ -84,7 +84,7 @@ export async function sendTestPacketToServer(
   });
   const data = await res.json();
   if (!res.ok) return { ok: false, error: data.error || 'تم رفض الحزمة.' };
-  return { ok: true, id: data.id };
+  return { ok: true, id: data.id, data_source: data.data_source };
 }
 
 export async function requestAIAnalysis(
@@ -108,7 +108,10 @@ export async function requestAIAnalysis(
   return data as AIAnalysisReport;
 }
 
-export async function fetchProjectFile(token: string, file: 'esp32-sketch' | 'database-rules'): Promise<string> {
+export async function fetchProjectFile(
+  token: string,
+  file: 'esp32-sketch' | 'simulator-sketch' | 'database-rules'
+): Promise<string> {
   const res = await fetch(`/api/files/${file}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -116,7 +119,12 @@ export async function fetchProjectFile(token: string, file: 'esp32-sketch' | 'da
   return res.text();
 }
 
-export async function fetchDeviceKeyStatus(token: string): Promise<{ configured: boolean }> {
+export async function fetchDeviceKeyStatus(token: string): Promise<{
+  configured: boolean;
+  device_id?: string;
+  keyHint?: string | null;
+  updatedAt?: number | null;
+}> {
   const res = await fetch('/api/device-key/status', {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -124,13 +132,36 @@ export async function fetchDeviceKeyStatus(token: string): Promise<{ configured:
   return res.json();
 }
 
-export async function generateEsp32DeviceKey(token: string): Promise<{ deviceKey: string }> {
+export async function generateEsp32DeviceKey(token: string): Promise<{
+  deviceKey: string;
+  device_id: string;
+  keyHash: string;
+  keyHint: string;
+  updatedAt: number;
+}> {
   const res = await fetch('/api/device-key/generate', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'تعذر توليد مفتاح ربط الجهاز.');
+  return data;
+}
+
+export async function syncEsp32DeviceKeyHash(
+  token: string,
+  meta: { keyHash: string; keyHint: string; updatedAt: number }
+): Promise<{ configured: boolean; keyHint: string | null; updatedAt: number | null }> {
+  const res = await fetch('/api/device-key/sync', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(meta),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'تعذر مزامنة بصمة مفتاح الجهاز.');
   return data;
 }
 

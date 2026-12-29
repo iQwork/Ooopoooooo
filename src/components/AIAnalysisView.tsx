@@ -4,6 +4,7 @@ import type { AIAnalysisReport, AlertThresholds, VitalReading } from '../types/m
 import { computeLocalStats, formatDateTimeAr, RISK_META } from '../services/clinicalRules';
 import { requestAIAnalysis } from '../services/apiClient';
 import { saveAIAnalysisToFirebase } from '../services/firebaseService';
+import { saveFirestoreAIReport } from '../services/firestoreService';
 
 interface AIAnalysisViewProps {
   readings: VitalReading[];
@@ -63,6 +64,7 @@ export function AIAnalysisView({
       const report = await requestAIAnalysis(sessionToken, filteredReadings, timeframeLabel, simulationActive);
       setActiveReport(report);
       onNewReport(report);
+      await saveFirestoreAIReport(report).catch(() => {});
       if (firebaseConfigured) {
         await saveAIAnalysisToFirebase(report).catch(() => {});
       }
@@ -292,7 +294,7 @@ export function AIAnalysisView({
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2 text-sm font-semibold text-slate-900">
             <Clock className="w-4 h-4 text-slate-500" />
-            سجل التحليلات السابقة (ai_analysis/patient_001/history)
+            سجل التحليلات السابقة (Firestore: ai_analysis)
           </div>
           <div className="divide-y divide-slate-100">
             {aiHistory.map((item) => (

@@ -1,6 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, Check, Download, Send, AlertTriangle, Cable, KeyRound } from 'lucide-react';
-import { fetchProjectFile, generateEsp32DeviceKey, sendTestPacketToServer } from '../services/apiClient';
+import {
+  fetchDeviceKeyStatus,
+  fetchProjectFile,
+  generateEsp32DeviceKey,
+  sendTestPacketToServer,
+} from '../services/apiClient';
+import { saveFirestoreDeviceKeyMeta } from '../services/firestoreService';
 import type { VitalReading } from '../types/medical';
 
 interface HardwareGuideViewProps {
@@ -45,12 +51,39 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
   const [sendResult, setSendResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [deviceKey, setDeviceKey] = useState<string | null>(null);
+  const [keyMeta, setKeyMeta] = useState<{ configured: boolean; keyHint: string | null; updatedAt: number | null }>({
+    configured: false,
+    keyHint: null,
+    updatedAt: null,
+  });
   const [keyCopied, setKeyCopied] = useState(false);
   const [generatingKey, setGeneratingKey] = useState(false);
 
+  const apiEndpoint =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/esp32/ingest` : '/api/esp32/ingest';
+
+  useEffect(() => {
+    if (!sessionToken) return;
+    let active = true;
+    fetchDeviceKeyStatus(sessionToken)
+      .then((st) => {
+        if (active) {
+          setKeyMeta({
+            configured: Boolean(st.configured),
+            keyHint: st.keyHint ?? null,
+            updatedAt: st.updatedAt ?? null,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [sessionToken]);
+
   const handleGenerateKey = async () => {
     if (!sessionToken) {
-      setSendResult({ ok: false, text: 'سجّل الدخول المحلي لتوليد مفتاح ربط الجهاز.' });
+      setSendResult({ ok: false, text: 'سجّل الدخول بحساب Google أو الدخول المحلي لتوليد مفتاح ربط الجهاز.' });
       return;
     }
     setGeneratingKey(true);
@@ -58,7 +91,18 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
     try {
       const res = await generateEsp32DeviceKey(sessionToken);
       setDeviceKey(res.deviceKey);
+      setKeyMeta({
+        configured: true,
+        keyHint: res.keyHint,
+        updatedAt: res.updatedAt,
+      });
       setKeyCopied(false);
+      await saveFirestoreDeviceKeyMeta({
+        device_id: 'device_001',
+        keyHash: res.keyHash,
+        keyHint: res.keyHint,
+        updated_at: res.updatedAt,
+      }).catch(() => {});
     } catch (err) {
       setSendResult({ ok: false, text: err instanceof Error ? err.message : 'تعذر توليد المفتاح.' });
     } finally {
@@ -79,18 +123,18 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const handleDownloadSketch = async () => {
+  const handleDownloadSketch = async (file: 'esp32-sketch' | 'simulator-sketch' = 'esp32-sketch') => {
     if (!sessionToken) {
-      setSendResult({ ok: false, text: 'سجّل الدخول المحلي لتحميل ملف الكود البرمجي مباشرة.' });
+      setSendResult({ ok: false, text: 'سجّل الدخول بحساب Google أو الدخول المحلي لتحميل ملف الكود البرمجي.' });
       return;
     }
     try {
-      const text = await fetchProjectFile(sessionToken, 'esp32-sketch');
+      const text = await fetchProjectFile(sessionToken, file);
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'esp32_medical_monitor.ino';
+      a.download = file === 'simulator-sketch' ? 'simulator.ino' : 'esp32_medical_monitor.ino';
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -111,7 +155,7 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
     parsed.data_source = 'test_simulation';
 
     if (!sessionToken) {
-      setSendResult({ ok: false, text: 'يتطلب إرسال حزمة الاختبار جلسة مسؤول محلية نشطة.' });
+      setSendResult({ ok: false, text: 'يتطلب إرسال حزمة الاختبار تسجيل الدخول بحساب Google أو الدخول المحلي.' });
       return;
     }
 
@@ -120,7 +164,9 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
       const res = await sendTestPacketToServer(sessionToken, parsed);
       if (res.ok) {
         onPacketSent({
+          id: res.id,
           device_id: 'device_001',
+          patient_id: 'patient_001',
           timestamp: parsed.timestamp as number,
           heart_rate: typeof parsed.heart_rate === 'number' ? parsed.heart_rate : null,
           spo2: typeof parsed.spo2 === 'number' ? parsed.spo2 : null,
@@ -129,9 +175,9 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
           ecg: Array.isArray(parsed.ecg) ? (parsed.ecg as number[]) : [],
           motion: (parsed.motion as VitalReading['motion']) ?? null,
           battery: typeof parsed.battery === 'number' ? parsed.battery : null,
-          data_source: 'test_simulation',
+          data_source: res.data_source ?? 'test_simulation',
         });
-        setSendResult({ ok: true, text: 'تم التحقق من الحزمة واستقبالها عبر /api/esp32/ingest بنجاح (موسومة كفحص تقني).' });
+        setSendResult({ ok: true, text: 'تم التحقق من الحزمة واستقبالها عبر /api/esp32/ingest وحفظها في اللوحة (موسومة كـ test_simulation).' });
       } else {
         setSendResult({ ok: false, text: res.error || 'رُفضت الحزمة من الخادم.' });
       }
@@ -150,18 +196,28 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
             ما الذي تربطه بالعقل الإلكتروني (ESP32) لإرسال البيانات للموقع؟
           </h2>
           <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
-            يتكون الجهاز من لوحة ESP32 متصلة بمستشعرات AD8232 وMAX30102 وMPU6050 عبر 3.3V، ثم ترسل حزمة JSON مشفّرة عبر HTTPS مباشرة إلى Firebase Realtime Database (أو إلى مسار الخادم الوسيط).
+            يتكون الجهاز من لوحة ESP32 متصلة بمستشعرات AD8232 وMAX30102 وMPU6050 عبر 3.3V، ثم ترسل حزمة JSON مشفّرة عبر HTTPS إلى <code className="font-mono text-slate-700">/api/esp32/ingest</code> ليتم التحقق منها وعرضها وحفظها في Cloud Firestore.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleDownloadSketch}
-          className="flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-[#0F4C81] hover:bg-[#0B3A63] rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-        >
-          <Download className="w-4 h-4" />
-          تحميل كود ESP32 (.ino)
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleDownloadSketch('simulator-sketch')}
+            className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-[#0F4C81] border border-[#0F4C81]/30 hover:bg-[#0F4C81]/5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            تحميل محاكي Wokwi (simulator.ino)
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDownloadSketch('esp32-sketch')}
+            className="flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-[#0F4C81] hover:bg-[#0B3A63] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            تحميل كود ESP32 (.ino)
+          </button>
+        </div>
       </section>
 
       {/* In-App ESP32 Device Key Generator (No env vars needed) */}
@@ -170,10 +226,10 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
           <div>
             <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-[#0F4C81]" />
-              مفتاح ربط ESP32 المباشر (بدون متغيرات بيئة)
+              مفتاح ربط الجهاز <code className="font-mono text-[#0F4C81]">device_001</code> (<code className="font-mono text-xs">X-Device-Key</code>)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              ولّد مفتاح جهاز آمن هنا وضعه في قيمة <code className="font-mono text-slate-700">SERVER_DEVICE_KEY</code> داخل كود ESP32 إذا اخترت الإرسال عبر الخادم بدلاً من Firebase مباشرة.
+              ولّد مفتاح جهاز آمن هنا وضعه في <code className="font-mono text-slate-700">DEVICE_KEY</code> داخل كود المحاكي أو <code className="font-mono text-slate-700">SERVER_DEVICE_KEY</code> في ESP32. تُحفظ بصمة SHA-256 فقط في Firestore (<code className="font-mono">device_keys/device_001</code>).
             </p>
           </div>
           <button
@@ -182,23 +238,40 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
             onClick={handleGenerateKey}
             className="px-4 py-2 text-xs font-medium border border-[#0F4C81]/30 text-[#0F4C81] hover:bg-[#0F4C81]/5 disabled:opacity-50 rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
-            {generatingKey ? 'جارٍ التوليد...' : deviceKey ? 'توليد مفتاح جديد' : 'توليد مفتاح ربط الجهاز'}
+            {generatingKey ? 'جارٍ التوليد...' : keyMeta.configured || deviceKey ? 'توليد مفتاح جديد' : 'توليد مفتاح ربط الجهاز'}
           </button>
         </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs font-mono text-slate-700" dir="ltr">
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2 break-all">
+            POST {apiEndpoint}
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2 flex items-center justify-between gap-2">
+            <span>Header: X-Device-Key</span>
+            <span className={keyMeta.configured ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+              {keyMeta.configured ? `مفعّل (${keyMeta.keyHint ?? '...'})` : 'غير مولّد بعد'}
+            </span>
+          </div>
+        </div>
+
         {deviceKey && (
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
-            <code dir="ltr" className="text-xs font-mono text-slate-900 break-all">
-              {deviceKey}
-            </code>
-            <button
-              type="button"
-              onClick={handleCopyKey}
-              className="flex items-center gap-1 text-xs font-medium text-[#0F4C81] hover:underline cursor-pointer shrink-0"
-            >
-              {keyCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {keyCopied ? 'تم النسخ' : 'نسخ المفتاح'}
-            </button>
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5">
+              <code dir="ltr" className="text-xs font-mono text-emerald-950 break-all">
+                {deviceKey}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyKey}
+                className="flex items-center gap-1 text-xs font-medium text-[#0F4C81] hover:underline cursor-pointer shrink-0"
+              >
+                {keyCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {keyCopied ? 'تم النسخ' : 'نسخ المفتاح'}
+              </button>
+            </div>
+            <p className="text-[11px] text-amber-800">
+              احفظ هذا المفتاح الآن — لن يُعرض نصه الخام مرة أخرى بعد مغادرة الصفحة، وتُحفظ بصمته المشفّرة (SHA-256) فقط لأغراض التحقق.
+            </p>
           </div>
         )}
       </section>
@@ -260,11 +333,11 @@ export function HardwareGuideView({ sessionToken, onPacketSent }: HardwareGuideV
 
             {/* Right Cloud Box */}
             <rect x="622" y="64" width="210" height="152" rx="10" fill="#FFFFFF" stroke="#0D9488" strokeWidth="1.8" />
-            <text x="727" y="106" textAnchor="middle" fontSize="13" fontWeight="700" fill="#0F172A">Firebase RTDB</text>
-            <text x="727" y="130" textAnchor="middle" fontSize="10.5" fill="#475569" fontFamily="monospace">/readings/patient_001/latest</text>
-            <text x="727" y="150" textAnchor="middle" fontSize="10.5" fill="#475569" fontFamily="monospace">/readings/patient_001/history</text>
-            <text x="727" y="170" textAnchor="middle" fontSize="10.5" fill="#475569" fontFamily="monospace">/devices/device_001</text>
-            <text x="727" y="196" textAnchor="middle" fontSize="10" fill="#0D9488">أو الخادم /api/esp32/ingest</text>
+            <text x="727" y="106" textAnchor="middle" fontSize="13" fontWeight="700" fill="#0F172A">API + Cloud Firestore</text>
+            <text x="727" y="130" textAnchor="middle" fontSize="10.5" fill="#475569" fontFamily="monospace">POST /api/esp32/ingest</text>
+            <text x="727" y="150" textAnchor="middle" fontSize="10.5" fill="#475569" fontFamily="monospace">/readings/{'{id}'}</text>
+            <text x="727" y="170" textAnchor="middle" fontSize="10.5" fill="#475569" fontFamily="monospace">/device_keys/device_001</text>
+            <text x="727" y="196" textAnchor="middle" fontSize="10" fill="#0D9488">RTDB اختياري كبديل</text>
           </svg>
         </div>
       </section>

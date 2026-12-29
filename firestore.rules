@@ -1,0 +1,177 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default-deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== Reusable Primitives ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'yaser62as@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwnerResource() {
+      return isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    function isValidPatientProfile(data) {
+      return data.keys().hasAll(['ownerId', 'patient_id', 'full_name', 'gender', 'medical_notes', 'emergency_contact', 'updated_at'])
+        && data.keys().hasOnly(['ownerId', 'patient_id', 'full_name', 'age', 'gender', 'medical_notes', 'emergency_contact', 'updated_at', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.patient_id == 'patient_001'
+        && data.full_name is string && data.full_name.size() <= 120
+        && (!('age' in data) || data.age == null || (data.age is number && data.age >= 0 && data.age <= 130))
+        && data.gender in ['male', 'female', 'unspecified']
+        && data.medical_notes is string && data.medical_notes.size() <= 1000
+        && data.emergency_contact is string && data.emergency_contact.size() <= 40
+        && data.updated_at is number && data.updated_at > 0;
+    }
+
+    function isValidThresholds(data) {
+      return data.keys().hasAll(['ownerId', 'hrLowWarning', 'hrLowCritical', 'hrHighWarning', 'hrHighCritical', 'spo2Warning', 'spo2HighRisk', 'spo2Critical', 'sysWarning', 'sysHighRisk', 'sysCritical', 'diaWarning', 'diaHighRisk', 'staleSeconds', 'offlineSeconds'])
+        && data.keys().hasOnly(['ownerId', 'hrLowWarning', 'hrLowCritical', 'hrHighWarning', 'hrHighCritical', 'spo2Warning', 'spo2HighRisk', 'spo2Critical', 'sysWarning', 'sysHighRisk', 'sysCritical', 'diaWarning', 'diaHighRisk', 'staleSeconds', 'offlineSeconds', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.hrLowWarning is number && data.hrLowCritical is number
+        && data.hrHighWarning is number && data.hrHighCritical is number
+        && data.spo2Warning is number && data.spo2HighRisk is number && data.spo2Critical is number
+        && data.sysWarning is number && data.sysHighRisk is number && data.sysCritical is number
+        && data.diaWarning is number && data.diaHighRisk is number
+        && data.staleSeconds is number && data.offlineSeconds is number;
+    }
+
+    function isValidReading(data) {
+      return data.keys().hasAll(['ownerId', 'patient_id', 'device_id', 'timestamp', 'ecg', 'data_source'])
+        && data.keys().hasOnly(['ownerId', 'patient_id', 'device_id', 'timestamp', 'heart_rate', 'spo2', 'systolic', 'diastolic', 'ecg', 'motion', 'battery', 'sensors_status', 'data_source', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.patient_id == 'patient_001'
+        && data.device_id == 'device_001'
+        && data.timestamp is number && data.timestamp > 0
+        && (!('heart_rate' in data) || data.heart_rate == null || (data.heart_rate is number && data.heart_rate >= 20 && data.heart_rate <= 260))
+        && (!('spo2' in data) || data.spo2 == null || (data.spo2 is number && data.spo2 >= 40 && data.spo2 <= 100))
+        && (!('systolic' in data) || data.systolic == null || (data.systolic is number && data.systolic >= 40 && data.systolic <= 300))
+        && (!('diastolic' in data) || data.diastolic == null || (data.diastolic is number && data.diastolic >= 20 && data.diastolic <= 200))
+        && (!('battery' in data) || data.battery == null || (data.battery is number && data.battery >= 0 && data.battery <= 100))
+        && data.ecg is list && data.ecg.size() <= 500
+        && (data.ecg.size() == 0 || data.ecg[0] is number)
+        && data.data_source in ['real_sensor', 'esp32', 'firebase', 'test_simulation'];
+    }
+
+    function isValidDeviceKeyMeta(data) {
+      return data.keys().hasAll(['ownerId', 'device_id', 'keyHash', 'keyHint', 'updated_at'])
+        && data.keys().hasOnly(['ownerId', 'device_id', 'keyHash', 'keyHint', 'updated_at'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.device_id == 'device_001'
+        && data.keyHash is string && data.keyHash.size() == 64 && data.keyHash.matches('^[a-f0-9]{64}$')
+        && data.keyHint is string && data.keyHint.size() >= 1 && data.keyHint.size() <= 16
+        && data.updated_at is number && data.updated_at > 0;
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['ownerId', 'category', 'severity', 'title', 'detail', 'metric', 'value', 'timestamp', 'acknowledged'])
+        && data.keys().hasOnly(['ownerId', 'category', 'severity', 'title', 'detail', 'metric', 'value', 'timestamp', 'acknowledged'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.category in ['medical', 'technical']
+        && data.severity in ['NORMAL', 'WARNING', 'HIGH RISK', 'CRITICAL']
+        && data.title is string && data.title.size() <= 180
+        && data.detail is string && data.detail.size() <= 600
+        && data.metric is string && data.metric.size() <= 60
+        && data.value is string && data.value.size() <= 60
+        && data.timestamp is number && data.timestamp > 0
+        && data.acknowledged is bool;
+    }
+
+    function isValidAIReport(data) {
+      return data.keys().hasAll(['ownerId', 'id', 'timestamp', 'timeframeLabel', 'isTestSimulation', 'modelUsed', 'disclaimer', 'stats', 'narrative'])
+        && data.keys().hasOnly(['ownerId', 'id', 'timestamp', 'timeframeLabel', 'isTestSimulation', 'modelUsed', 'disclaimer', 'stats', 'narrative'])
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+        && data.id is string && data.id.size() <= 80
+        && data.timestamp is number && data.timestamp > 0
+        && data.timeframeLabel is string && data.timeframeLabel.size() <= 80
+        && data.isTestSimulation is bool
+        && data.modelUsed is string && data.modelUsed.size() <= 60
+        && data.disclaimer is string && data.disclaimer.size() <= 400
+        && data.stats is map
+        && data.narrative is map;
+    }
+
+    // ==================== Collections ====================
+    match /patients/{patientId} {
+      allow get: if isValidId(patientId) && isOwnerResource();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(patientId) && isAdmin() && isValidPatientProfile(incoming());
+      allow update: if isVerifiedUser() && isValidId(patientId) && isValidPatientProfile(incoming())
+        && (isAdmin() || (existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().patient_id == existing().patient_id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['full_name', 'age', 'gender', 'medical_notes', 'emergency_contact', 'updated_at', 'updatedAt'])));
+      allow delete: if false;
+    }
+
+    match /configs/{configId} {
+      allow get: if isValidId(configId) && isOwnerResource();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(configId) && isAdmin() && isValidThresholds(incoming());
+      allow update: if isVerifiedUser() && isValidId(configId) && isValidThresholds(incoming())
+        && isAdmin()
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if false;
+    }
+
+    match /readings/{readingId} {
+      allow get: if isValidId(readingId) && isOwnerResource();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(readingId) && isAdmin() && isValidReading(incoming());
+      allow update, delete: if false;
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId) && isOwnerResource();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(alertId) && isAdmin() && isValidAlert(incoming());
+      allow update: if isVerifiedUser() && isValidId(alertId) && isValidAlert(incoming())
+        && isAdmin()
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged']);
+      allow delete: if false;
+    }
+
+    match /ai_analysis/{reportId} {
+      allow get: if isValidId(reportId) && isOwnerResource();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(reportId) && isAdmin() && isValidAIReport(incoming());
+      allow update, delete: if false;
+    }
+
+    match /device_keys/{deviceId} {
+      allow get: if isValidId(deviceId) && isAdmin() && existing().ownerId == request.auth.uid;
+      allow list: if isAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(deviceId) && isAdmin() && deviceId == 'device_001' && isValidDeviceKeyMeta(incoming());
+      allow update: if isValidId(deviceId) && isAdmin() && deviceId == 'device_001' && isValidDeviceKeyMeta(incoming())
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if false;
+    }
+  }
+}
