@@ -25,15 +25,38 @@
   <body class="bg-[#F4F7FA] text-slate-900 antialiased selection:bg-[#0F4C81]/15 selection:text-[#0F4C81]">
     <div id="root">
       <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;background:#F4F7FA;color:#0F172A;text-align:center;">
-        <div style="max-width:460px;background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:24px;">
+        <div style="max-width:480px;background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:24px;">
           <h1 style="font-size:16px;font-weight:700;margin:0 0 8px;color:#0F4C81;">SMART MEDICAL MONITORING SYSTEM</h1>
-          <p style="font-size:13px;line-height:1.7;color:#475569;margin:0;">
+          <p id="boot-status" style="font-size:13px;line-height:1.7;color:#475569;margin:0;">
             جارٍ تحميل التطبيق… إذا بقيت هذه الرسالة ظاهرة على <strong>GitHub Pages</strong> فالمستودع يعرض الملفات الخام بدلاً من ناتج البناء.
             من إعدادات المستودع افتح <strong>Settings → Pages</strong> واختر <strong>Source: GitHub Actions</strong> ثم افتح تبويب <strong>Actions</strong> لتشغيل النشر.
           </p>
         </div>
       </div>
     </div>
+    <script>
+      (function () {
+        function showBootError(msg) {
+          var el = document.getElementById('boot-status');
+          if (!el) return;
+          el.style.color = '#991B1B';
+          el.textContent = 'تعذر تشغيل التطبيق: ' + msg;
+        }
+        window.addEventListener('error', function (e) {
+          if (e && e.target && e.target.tagName === 'SCRIPT') {
+            showBootError('فشل تحميل ملف JavaScript (' + (e.target.src || 'unknown') + '). تأكد من تفعيل GitHub Pages عبر Source: GitHub Actions.');
+          } else if (e && e.message) {
+            showBootError(e.message);
+          }
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason;
+          if (r && r.message && r.message.indexOf('Failed to fetch') === -1) {
+            showBootError(r.message);
+          }
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
