@@ -1,0 +1,110 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "config": {
+      "admin_uid": {
+        ".read": "auth != null",
+        ".write": false
+      },
+      "device_ingest_uid": {
+        ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+        ".write": false
+      },
+      "thresholds": {
+        ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+        ".write": "auth != null && auth.uid === root.child('config/admin_uid').val()"
+      }
+    },
+
+    "patients": {
+      "patient_001": {
+        "profile": {
+          ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+          ".write": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+          ".validate": "newData.hasChildren(['patient_id', 'full_name']) && newData.child('patient_id').val() === 'patient_001'"
+        }
+      }
+    },
+
+    "devices": {
+      "device_001": {
+        ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+        "status": {
+          ".write": "auth != null && (auth.uid === root.child('config/admin_uid').val() || auth.uid === root.child('config/device_ingest_uid').val())",
+          ".validate": "newData.isString() || newData.hasChild('state')"
+        },
+        "sensors": {
+          ".write": "auth != null && (auth.uid === root.child('config/admin_uid').val() || auth.uid === root.child('config/device_ingest_uid').val())"
+        },
+        "last_update": {
+          ".write": "auth != null && (auth.uid === root.child('config/admin_uid').val() || auth.uid === root.child('config/device_ingest_uid').val())",
+          ".validate": "newData.isNumber() && newData.val() > 0"
+        },
+        "battery": {
+          ".write": "auth != null && (auth.uid === root.child('config/admin_uid').val() || auth.uid === root.child('config/device_ingest_uid').val())",
+          ".validate": "newData.val() === null || (newData.isNumber() && newData.val() >= 0 && newData.val() <= 100)"
+        }
+      }
+    },
+
+    "readings": {
+      "patient_001": {
+        ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+        "latest": {
+          ".write": "auth != null && (auth.uid === root.child('config/admin_uid').val() || auth.uid === root.child('config/device_ingest_uid').val())",
+          ".validate": "newData.hasChildren(['device_id', 'timestamp']) && newData.child('device_id').val() === 'device_001' && newData.child('timestamp').isNumber()",
+          "heart_rate": {
+            ".validate": "newData.val() === null || (newData.isNumber() && newData.val() >= 20 && newData.val() <= 260)"
+          },
+          "spo2": {
+            ".validate": "newData.val() === null || (newData.isNumber() && newData.val() >= 40 && newData.val() <= 100)"
+          },
+          "systolic": {
+            ".validate": "newData.val() === null || (newData.isNumber() && newData.val() >= 40 && newData.val() <= 300)"
+          },
+          "diastolic": {
+            ".validate": "newData.val() === null || (newData.isNumber() && newData.val() >= 20 && newData.val() <= 200)"
+          },
+          "battery": {
+            ".validate": "newData.val() === null || (newData.isNumber() && newData.val() >= 0 && newData.val() <= 100)"
+          }
+        },
+        "history": {
+          ".indexOn": ["timestamp"],
+          "$readingId": {
+            ".write": "auth != null && !data.exists() && (auth.uid === root.child('config/admin_uid').val() || auth.uid === root.child('config/device_ingest_uid').val())",
+            ".validate": "newData.hasChildren(['device_id', 'timestamp']) && newData.child('device_id').val() === 'device_001' && newData.child('timestamp').isNumber()"
+          }
+        }
+      }
+    },
+
+    "alerts": {
+      "patient_001": {
+        ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+        ".indexOn": ["timestamp", "category", "severity", "acknowledged"],
+        "$alertId": {
+          ".write": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+          ".validate": "newData.hasChildren(['category', 'severity', 'title', 'timestamp']) && (newData.child('category').val() === 'medical' || newData.child('category').val() === 'technical') && (newData.child('severity').val() === 'NORMAL' || newData.child('severity').val() === 'WARNING' || newData.child('severity').val() === 'HIGH RISK' || newData.child('severity').val() === 'CRITICAL')"
+        }
+      }
+    },
+
+    "ai_analysis": {
+      "patient_001": {
+        ".read": "auth != null && auth.uid === root.child('config/admin_uid').val()",
+        "latest": {
+          ".write": "auth != null && auth.uid === root.child('config/admin_uid').val()"
+        },
+        "history": {
+          ".indexOn": ["timestamp"],
+          "$reportId": {
+            ".write": "auth != null && !data.exists() && auth.uid === root.child('config/admin_uid').val()"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SMART MEDICAL MONITORING SYSTEM",
+  "description": "نظام مراقبة طبية ذكي متكامل لمريض واحد عبر ESP32 وFirebase مع تحليل ذكي للمؤشرات الحيوية وتقييم غير تشخيصي للمخاطر وتقارير طبية بالعربية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

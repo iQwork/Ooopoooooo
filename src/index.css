@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-clinical-bg: #F4F7FA;
+  --color-clinical-surface: #FFFFFF;
+  --color-clinical-border: #E2E8F0;
+  --color-clinical-primary: #0F4C81;
+  --color-clinical-primary-hover: #0B3A63;
+  --color-clinical-teal: #0D9488;
+}
+
+@layer base {
+  html {
+    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    direction: rtl;
+  }
+
+  body {
+    background-color: #F4F7FA;
+    color: #0F172A;
+    font-feature-settings: "tnum" on, "lnum" on;
+  }
+
+  /* Tabular figures across telemetry numbers */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Crisp hospital ECG grid backdrop used beneath the live AD8232 Chart.js canvas */
+.ecg-grid-paper {
+  background-color: #FFFFFF;
+  background-image:
+    linear-gradient(to right, rgba(226, 232, 240, 0.85) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(226, 232, 240, 0.85) 1px, transparent 1px),
+    linear-gradient(to right, rgba(241, 245, 249, 0.9) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(241, 245, 249, 0.9) 1px, transparent 1px);
+  background-size: 60px 60px, 60px 60px, 12px 12px, 12px 12px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* Vector-sharp Arabic RTL PDF export via browser print engine */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    font-size: 11pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  .print-avoid-break {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+}
+
+.print-only {
+  display: none;
+}
