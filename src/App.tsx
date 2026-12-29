@@ -63,6 +63,8 @@ export default function App() {
   const [sessionToken, setSessionToken] = useState<string | null>(null); // In-memory only
   const [firebaseUserEmail, setFirebaseUserEmail] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [backendAvailable, setBackendAvailable] = useState(true);
+  const [staticSetupMode, setStaticSetupMode] = useState(false);
 
   // Domain state
   const [patientProfile, setPatientProfile] = useState<PatientProfile>(DEFAULT_PATIENT);
@@ -82,7 +84,7 @@ export default function App() {
   const [aiHistory, setAiHistory] = useState<AIAnalysisReport[]>([]);
   const [nowTick, setNowTick] = useState(Date.now());
 
-  const isAuthenticated = Boolean(sessionToken || firebaseUserEmail);
+  const isAuthenticated = Boolean(sessionToken || firebaseUserEmail || (!backendAvailable && !fbMeta.configured && staticSetupMode));
 
   // 1. Check backend auth status & Firebase auth state on boot
   useEffect(() => {
@@ -90,9 +92,14 @@ export default function App() {
     fetchAuthStatus(sessionToken)
       .then((st) => {
         if (!active) return;
+        setBackendAvailable(true);
         setLocalAuthMode(st.mode);
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!active) return;
+        // Static host (e.g. GitHub Pages) has no Express /api/* backend
+        setBackendAvailable(false);
+      })
       .finally(() => {
         if (active) setAuthChecking(false);
       });
@@ -247,9 +254,14 @@ export default function App() {
     return (
       <AuthGate
         firebaseConfigured={fbMeta.configured}
+        backendAvailable={backendAvailable}
         localAuthMode={localAuthMode}
         onLocalAuthenticated={(token) => setSessionToken(token)}
         onFirebaseAuthenticated={(email) => setFirebaseUserEmail(email)}
+        onOpenSettingsWithoutLogin={() => {
+          setStaticSetupMode(true);
+          setRoute('settings');
+        }}
       />
     );
   }

@@ -5,6 +5,7 @@ import { loginWithFirebaseEmail } from '../services/firebaseService';
 
 interface AuthGateProps {
   firebaseConfigured: boolean;
+  backendAvailable: boolean;
   localAuthMode: 'env_passcode' | 'claimed' | 'needs_setup';
   onLocalAuthenticated: (token: string) => void;
   onFirebaseAuthenticated: (email: string) => void;
@@ -13,16 +14,20 @@ interface AuthGateProps {
 
 export function AuthGate({
   firebaseConfigured,
+  backendAvailable,
   localAuthMode,
   onLocalAuthenticated,
   onFirebaseAuthenticated,
+  onOpenSettingsWithoutLogin,
 }: AuthGateProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [modeTab, setModeTab] = useState<'firebase' | 'local'>(firebaseConfigured ? 'firebase' : 'local');
+  const [modeTab, setModeTab] = useState<'firebase' | 'local'>(
+    firebaseConfigured || !backendAvailable ? 'firebase' : 'local'
+  );
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -128,14 +133,25 @@ export function AuthGate({
                 </div>
               </>
             ) : (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 leading-relaxed space-y-2">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 leading-relaxed space-y-3">
                 <div className="flex items-center gap-2 font-semibold">
                   <Database className="w-4 h-4 shrink-0" />
                   <span>لم يتم إدخال إعدادات Firebase بعد</span>
                 </div>
                 <p>
-                  سجّل الدخول عبر «دخول المسؤول المحلي» أولاً، ثم افتح صفحة <strong>إعدادات Firebase</strong> لإدخال بيانات مشروعك الحقيقي وتفعيل Firebase Authentication.
+                  {backendAvailable
+                    ? 'سجّل الدخول عبر «دخول المسؤول المحلي» أولاً، ثم افتح صفحة إعدادات Firebase لإدخال بيانات مشروعك الحقيقي وتفعيل Firebase Authentication.'
+                    : 'أنت تشغّل الموقع على استضافة ثابتة (مثل GitHub Pages) بدون خادم خلفي. اضغط أدناه لفتح صفحة إعدادات Firebase وإدخال بيانات مشروعك مباشرة.'}
                 </p>
+                {!backendAvailable && onOpenSettingsWithoutLogin && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettingsWithoutLogin}
+                    className="w-full py-2 px-3 rounded-lg bg-[#0F4C81] hover:bg-[#0B3A63] text-white font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    فتح إعدادات Firebase الآن
+                  </button>
+                )}
               </div>
             )
           ) : (

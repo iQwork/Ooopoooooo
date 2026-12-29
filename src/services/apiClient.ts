@@ -7,12 +7,20 @@ export interface AuthStatusResponse {
   aiConfigured: boolean;
 }
 
+async function parseJsonSafe<T>(res: Response, fallbackMsg: string): Promise<T> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    throw new Error(fallbackMsg);
+  }
+  return res.json() as Promise<T>;
+}
+
 export async function fetchAuthStatus(token: string | null): Promise<AuthStatusResponse> {
   const res = await fetch('/api/auth/status', {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) throw new Error('تعذر التحقق من حالة الخادم.');
-  return res.json();
+  return parseJsonSafe<AuthStatusResponse>(res, 'الخادم الخلفي غير متوفر في الاستضافة الثابتة.');
 }
 
 export async function setupLocalAdmin(password: string): Promise<{ token: string }> {
@@ -21,7 +29,10 @@ export async function setupLocalAdmin(password: string): Promise<{ token: string
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ password }),
   });
-  const data = await res.json();
+  const data = await parseJsonSafe<{ token: string; error?: string }>(
+    res,
+    'الدخول المحلي غير متاح على GitHub Pages. استخدم تبويب Firebase Authentication.'
+  );
   if (!res.ok) throw new Error(data.error || 'تعذر إنشاء كلمة المرور الأولية.');
   return data;
 }
@@ -32,7 +43,10 @@ export async function loginLocalAdmin(password: string): Promise<{ token: string
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ password }),
   });
-  const data = await res.json();
+  const data = await parseJsonSafe<{ token: string; error?: string }>(
+    res,
+    'الدخول المحلي غير متاح على GitHub Pages. استخدم تبويب Firebase Authentication.'
+  );
   if (!res.ok) throw new Error(data.error || 'تعذر تسجيل الدخول.');
   return data;
 }
